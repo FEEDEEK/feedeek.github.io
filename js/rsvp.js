@@ -135,7 +135,7 @@ async function openAddAttendeeModal(){
 
 export function renderAttendees(){
   const box = document.getElementById('ed-attendees');
-  const list = Object.values(S.currentRegistrationsMap).sort((a,b)=>(a.ts||'').localeCompare(b.ts||''));
+  const list = Object.values(S.currentRegistrationsMap).sort((a,b)=>(a.nick||'').localeCompare(b.nick||'', 'cs', { sensitivity:'base' }));
   const going = list.filter(r => r.status !== 'maybe').length;
   const maybe = list.length - going;
   const ev = S.events.find(x => x.id === S.currentDetailEventId);

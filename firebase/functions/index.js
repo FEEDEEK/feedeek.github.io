@@ -194,3 +194,33 @@ exports.adminSendPasswordReset = onCall({ region: REGION }, async (req) => {
   if (!ok) throw new HttpsError('failed-precondition', 'Uživatel nemá e-mail.');
   return { sent: true };
 });
+
+
+// ---------- Upozornění na nového člena ----------
+// Když se někdo zaregistruje (vznikne záznam v users), pošle se e-mail všem hlavním adminům.
+exports.notifyNewUser = onDocumentCreated(
+  { document: 'users/{uid}', region: REGION },
+  async (event) => {
+    const u = event.data && event.data.data();
+    if (!u || !u.nick || u.isSuperAdmin) return;
+    const db = admin.firestore();
+    const supers = await db.collection('users').where('isSuperAdmin', '==', true).get();
+    const to = supers.docs.map(d => d.data().email).filter(Boolean);
+    if (!to.length) return;
+    const text =
+      `Ahoj,\n\nna webu FEEDEEK LAN se právě zaregistroval nový člen:\n\n` +
+      `Přezdívka: ${u.nick}\nE-mail: ${u.email || '—'}\nTelefon: ${u.phone || '—'}\n\n` +
+      `Správa uživatelů: ${SITE_URL}\n\nFeedu zdar`;
+    const html =
+      `<div style="font-family:Arial,sans-serif;font-size:15px;line-height:1.5;">Ahoj,<br><br>` +
+      `na webu FEEDEEK LAN se právě zaregistroval nový člen:<br><br>` +
+      `Přezdívka: <b>${esc(u.nick)}</b><br>E-mail: ${esc(u.email || '—')}<br>Telefon: ${esc(u.phone || '—')}<br><br>` +
+      `<a href="${SITE_URL}">Otevřít web (Účet → Uživatelé)</a><br><br>Feedu zdar</div>`;
+    await db.collection('mail').add({
+      to,
+      message: { subject: `Nový člen na FEEDEEK LAN: ${u.nick}`, text, html },
+      createdBy: 'system-new-user',
+      createdAt: new Date().toISOString()
+    });
+  }
+);
