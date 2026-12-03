@@ -8,13 +8,42 @@ import { logAction } from "./audit.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-functions.js";
 import { appApi } from "./hooks.js";
 
+// řazení tabulky: sloupec + směr (výchozí: přezdívka A→Z, hlavní admin vždy nahoře)
+let usersSort = { col:'nick', dir:1 };
+const SORT_COLS = [
+  { key:'nick', label:'Přezdívka' },
+  { key:'email', label:'E-mail' },
+  { key:'phone', label:'Telefon' },
+  { key:'createdAt', label:'Registrace' },
+  { key:'lastLogin', label:'Poslední přihlášení' }
+];
+function sortUsers(users){
+  const { col, dir } = usersSort;
+  const byNick = (a,b) => (a.nick||'').localeCompare(b.nick||'', 'cs', { sensitivity:'base' });
+  return users.slice().sort((a,b) => {
+    if(col === 'nick'){
+      if(!!a.isSuperAdmin !== !!b.isSuperAdmin) return a.isSuperAdmin ? -1 : 1;   // hlavní admin nahoře
+      return byNick(a,b) * dir;
+    }
+    const va = a[col] || '', vb = b[col] || '';
+    if(!va && vb) return 1;      // prázdné hodnoty vždy na konec
+    if(va && !vb) return -1;
+    const c = col === 'createdAt' || col === 'lastLogin' ? va.localeCompare(vb) : va.localeCompare(vb, 'cs', { sensitivity:'base' });
+    return (c * dir) || byNick(a,b);
+  });
+}
+function sortTh(c, style){
+  const on = usersSort.col === c.key;
+  return `<th style="${style} cursor:pointer; user-select:none;${on ? ' color:var(--gold);' : ''}" data-sort-col="${c.key}" title="Seřadit podle: ${c.label}">${c.label}${on ? (usersSort.dir === 1 ? ' ▲' : ' ▼') : ''}</th>`;
+}
+
 export async function renderUsersList(){
   const box = document.getElementById('users-list');
   if(!box) return;
   box.innerHTML = '<div class="empty">Načítám...</div>';
   try{
     const snap = await getDocs(collection(db, 'users'));
-    const users = snap.docs.map(d => ({ uid: d.id, ...d.data() })).sort((a,b) => (a.nick||'').localeCompare(b.nick||'', 'cs', { sensitivity:'base' }));
+    const users = snap.docs.map(d => ({ uid: d.id, ...d.data() })); const sorted = sortUsers(users);
     if(users.length === 0){ box.innerHTML = '<div class="empty">Zatím žádní uživatelé.</div>'; return; }
 
     const showPerms = S.currentIsSuperAdmin;
@@ -28,16 +57,16 @@ export async function renderUsersList(){
       <div style="overflow-x:auto;">
       <table style="width:100%; border-collapse:collapse; font-size:14px;">
         <thead><tr style="text-align:left; color:var(--text-muted); font-size:12px;">
-          <th style="padding:8px 10px 8px 0;">Přezdívka</th>
-          <th style="padding:8px 10px;">E-mail</th>
-          <th style="padding:8px 10px;">Telefon</th>
-          <th style="padding:8px 10px;">Registrace</th>
-          <th style="padding:8px 10px;">Poslední přihlášení</th>
+          ${sortTh(SORT_COLS[0], 'padding:8px 10px 8px 0;')}
+          ${sortTh(SORT_COLS[1], 'padding:8px 10px;')}
+          ${sortTh(SORT_COLS[2], 'padding:8px 10px;')}
+          ${sortTh(SORT_COLS[3], 'padding:8px 10px;')}
+          ${sortTh(SORT_COLS[4], 'padding:8px 10px;')}
           <th></th><th></th>
           ${showPerms ? `<th style="padding:8px 10px; width:20px; border-left:1px solid var(--line);"></th><th style="padding:8px 10px;">Admin</th>${PERMISSION_AREAS.map(p=>`<th style="padding:8px 10px;" title="${escapeHtml(p.label)}">${escapeHtml(p.label.split(' ')[0])}</th>`).join('')}` : ''}
         </tr></thead>
         <tbody>
-          ${users.map(u => `
+          ${sorted.map(u => `
             <tr style="border-top:1px solid var(--line);" data-user-row="${u.uid}">
               <td style="padding:8px 10px 8px 0;">${escapeHtml(u.nick||'')}${u.isSuperAdmin?' <span style="color:var(--gold); font-size:11px;">(hlavní admin)</span>':(u.isAdmin?' <span style="color:var(--gold); font-size:11px;">(admin)</span>':'')}</td>
               <td style="padding:8px 10px; color:var(--text-muted);">${escapeHtml(u.email||'')}<span data-verify-cell="${u.uid}"></span> <button type="button" class="btn-ghost btn-sm" data-reset-user="${u.uid}" title="Pošle uživateli na jeho registrační e-mail odkaz pro nové heslo" style="padding:2px 8px; font-size:11px;">Reset hesla</button></td>
@@ -113,6 +142,11 @@ export async function renderUsersList(){
         });
       });
     }).catch(err => console.warn('Seznam ověření nelze načíst (funkce nenasazená?):', err));
+    box.querySelectorAll('[data-sort-col]').forEach(th => th.addEventListener('click', () => {
+      const col = th.dataset.sortCol;
+      usersSort = usersSort.col === col ? { col, dir: -usersSort.dir } : { col, dir: (col === 'createdAt' || col === 'lastLogin') ? -1 : 1 };
+      renderUsersList();
+    }));
     box.querySelectorAll('[data-reset-user]').forEach(btn => {
       btn.addEventListener('click', async () => {
         const uid = btn.dataset.resetUser;
