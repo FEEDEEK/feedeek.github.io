@@ -187,7 +187,7 @@ export function renderAttendees(){
         ? `<span class="coin-icon ${r.paid ? 'paid' : 'unpaid'} admin-toggle" data-toggle-paid="${r._docId}" title="${r.paid ? 'Zaplaceno' : 'Nezaplaceno'}">${coinSvg(r.paid)}</span>`
         : '';
       return `
-        <div class="attendee-row">
+        <div class="attendee-row${isSelf ? ' self' : ''}">
           <span style="display:flex; align-items:center; gap:6px;">${coinHtml}${r.avatar ? avatarTag(r.avatar) : (r.emoji ? emojiTag(r.emoji) : '')}${escapeHtml(r.nick || '(bez jména)')}</span>
           <span style="display:flex; align-items:center; gap:6px;">
             ${statusHtml}
