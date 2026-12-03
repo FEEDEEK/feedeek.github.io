@@ -58,11 +58,11 @@ onSnapshot(eventsQuery, (snapshot) => {
   });
   S.events.forEach(ev => {
     if(!(ev.id in S.regCounts)){
-      S.regCounts[ev.id] = { going:0, maybe:0 };
+      S.regCounts[ev.id] = { going:0, maybe:0, declined:0 };
       onSnapshot(collection(db, 'events', ev.id, 'registrations'), (rsnap) => {
-        let going=0, maybe=0;
-        rsnap.forEach(r => { const st=r.data().status; if(st==='maybe') maybe++; else going++; });
-        S.regCounts[ev.id] = { going, maybe };
+        let going=0, maybe=0, declined=0;
+        rsnap.forEach(r => { const st=r.data().status; if(st==='maybe') maybe++; else if(st==='declined') declined++; else going++; });
+        S.regCounts[ev.id] = { going, maybe, declined };
         renderHome(); renderEvents();
         if(S.currentDetailEventId === ev.id) renderStatsAndRsvp();
       });

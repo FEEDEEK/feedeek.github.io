@@ -38,7 +38,8 @@ function hideWho(){ if(whoPop) whoPop.style.display = 'none'; }
 function renderTabJidloInner(ev){
   hideWho();
   const box = document.getElementById('tab-jidlo');
-  const myReg = S.currentUser ? S.currentRegistrationsMap[S.currentUser.uid] : null;
+  const myRegRaw = S.currentUser ? S.currentRegistrationsMap[S.currentUser.uid] : null;
+  const myReg = (myRegRaw && myRegRaw.status !== 'declined') ? myRegRaw : null;   // kdo nejede, jídlo nevybírá
   const deadlinePassed = appApi.isPastDeadline(ev);
   const schedule = ev.foodSchedule || {};
   const votingSlots = ev.foodVotingSlots || {};
@@ -70,7 +71,7 @@ function renderTabJidloInner(ev){
             const myVotesArr = (S.currentUser && Array.isArray(votesForSlot[S.currentUser.uid])) ? votesForSlot[S.currentUser.uid] : [];
             const tally = {};
             options.forEach(o => tally[o] = 0);
-            Object.values(votesForSlot).forEach(v => { (Array.isArray(v) ? v : []).forEach(o => { if(tally[o] !== undefined) tally[o]++; }); });
+            Object.entries(votesForSlot).filter(([uid]) => (S.currentRegistrationsMap[uid] || {}).status !== 'declined').forEach(([, v]) => { (Array.isArray(v) ? v : []).forEach(o => { if(tally[o] !== undefined) tally[o]++; }); });
             const voterCount = Object.keys(votesForSlot).length || 1;
 
             const votingHtml = options.map(o => {
@@ -104,14 +105,14 @@ function renderTabJidloInner(ev){
 
           const portionCounts = {};
           options.forEach(o => portionCounts[o] = 0);
-          Object.values(S.currentRegistrationsMap).forEach(r => {
+          Object.values(S.currentRegistrationsMap).filter(r => r.status !== 'declined').forEach(r => {
             if(r.food && Array.isArray(r.food[slot.key])){
               r.food[slot.key].forEach(o => { if(portionCounts[o] !== undefined) portionCounts[o]++; });
             }
           });
 
           const checkboxesHtml = options.map((o,idx) => {
-            const who = Object.values(S.currentRegistrationsMap).filter(r => r.food && Array.isArray(r.food[slot.key]) && r.food[slot.key].includes(o)).map(r => r.nick || 'neznámý uživatel');
+            const who = Object.values(S.currentRegistrationsMap).filter(r => r.status !== 'declined' && r.food && Array.isArray(r.food[slot.key]) && r.food[slot.key].includes(o)).map(r => r.nick || 'neznámý uživatel');
             return `
             <label class="food-checkbox-row"${whoAttr(who)} data-who-title="Chtějí „${escapeHtml(o)}“">
               <span class="food-toggle ${myChoices.includes(o)?'checked':''} ${(!myReg || deadlinePassed) ? 'disabled' : ''}" data-food-toggle data-slot="${slot.key}" data-value="${escapeHtml(o)}">

@@ -84,6 +84,7 @@
 .status-pill{ font-size:10px; padding:2px 8px; text-transform:uppercase; letter-spacing:.04em; cursor:default; border:1px solid transparent; background:none; font-family:inherit; }
 .status-pill.going{ color:var(--teal); border-color:var(--teal); }
 .status-pill.maybe{ color:var(--gold-dim); border-color:var(--gold-dim); }
+.status-pill.declined{ color:var(--crimson); border-color:var(--crimson); }
 .status-pill.clickable{ cursor:pointer; }
 .status-pill.clickable:hover{ background:var(--bg-panel-2); }
 

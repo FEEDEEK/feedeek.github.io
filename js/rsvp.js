@@ -3,7 +3,7 @@ import { S, hasPerm } from "./state.js";
 import { setDoc, doc, deleteDoc, getDocs, collection, addDoc, updateDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { db } from "./firebase.js";
 import { renderPersonalPaymentQr } from "./payment.js";
-import { escapeHtml, retryAfterTokenRefresh } from "./util.js";
+import { escapeHtml, retryAfterTokenRefresh, isGoing } from "./util.js";
 import { avatarTag, emojiTag } from "./ui.js";
 import { appApi } from "./hooks.js";
 
@@ -23,11 +23,12 @@ export function renderStatsAndRsvp(){
 
   const myReg = S.currentRegistrationsMap[S.currentUser.uid];
   const deadlinePassed = appApi.isPastDeadline(ev);
-  const counts = S.regCounts[ev.id] || { going:0, maybe:0 };
+  const counts = S.regCounts[ev.id] || { going:0, maybe:0, declined:0 };
   const full = counts.going >= ev.cap;
 
   if(!myReg){
-    rsvpBox.innerHTML = `<button type="button" id="rsvp-register-btn" ${full ? 'disabled title="Akce je plně obsazená"' : ''}>Přihlásit se na akci</button>`;
+    rsvpBox.innerHTML = `<div style="display:flex; gap:8px; flex-wrap:wrap;"><button type="button" id="rsvp-register-btn" ${full ? 'disabled title="Akce je plně obsazená"' : ''}>Přihlásit se na akci</button>
+      <button type="button" class="btn-ghost" id="rsvp-decline-btn">Nemohu se zúčastnit</button></div>`;
     if(qrBoxEl) qrBoxEl.innerHTML = '';
     const btn = document.getElementById('rsvp-register-btn');
     if(btn) btn.addEventListener('click', async () => {
@@ -37,8 +38,22 @@ export function renderStatsAndRsvp(){
         }));
       }catch(err){ alert('Přihlášení se nepovedlo.'); console.error(err); }
     });
+    const declineBtn = document.getElementById('rsvp-decline-btn');
+    if(declineBtn) declineBtn.addEventListener('click', async () => {
+      try{
+        await retryAfterTokenRefresh(S.currentUser, () => setDoc(doc(db, 'events', ev.id, 'registrations', S.currentUser.uid), {
+          nick: S.currentNick, emoji: S.currentEmoji, avatar: S.currentAvatar, uid: S.currentUser.uid, status: 'declined', food: {}, ts: new Date().toISOString()
+        }));
+      }catch(err){ alert('Uložení se nepovedlo.'); console.error(err); }
+    });
   }else{
-    rsvpBox.innerHTML = `<button type="button" class="btn-ghost" id="rsvp-cancel" style="color:var(--crimson); border-color:var(--crimson);" ${deadlinePassed ? 'disabled title="Uzávěrka změn už proběhla"' : ''}>Odhlásit se z akce</button>`;
+    const declined = myReg.status === 'declined';
+    rsvpBox.innerHTML = (declined ? `<div class="status-hint" style="margin-bottom:8px;">Dal(a) jsi vědět, že se nezúčastníš.</div><button type="button" id="rsvp-undecline" ${(deadlinePassed || full) ? 'disabled title="Teď už to nejde"' : ''} style="margin-bottom:8px;">Přece se zúčastním</button><br>` : '') + `<button type="button" class="btn-ghost" id="rsvp-cancel" style="color:var(--crimson); border-color:var(--crimson);" ${deadlinePassed ? 'disabled title="Uzávěrka změn už proběhla"' : ''}>${declined ? 'Smazat moji odpověď' : 'Odhlásit se z akce'}</button>`;
+    const undeclineBtn = document.getElementById('rsvp-undecline');
+    if(undeclineBtn) undeclineBtn.addEventListener('click', async () => {
+      try{ await updateDoc(doc(db, 'events', ev.id, 'registrations', S.currentUser.uid), { status: 'going' }); }
+      catch(err){ alert('Uložení se nepovedlo.'); console.error(err); }
+    });
     const cancelBtn = document.getElementById('rsvp-cancel');
     if(cancelBtn) cancelBtn.addEventListener('click', async () => {
       if(!confirm('Opravdu se chceš z akce odhlásit?')) return;
@@ -51,7 +66,7 @@ export function renderStatsAndRsvp(){
       catch(err){ alert('Odhlášení se nepovedlo.'); console.error(err); }
     });
     const qrBox = qrBoxEl;
-    if(qrBox) renderPersonalPaymentQr(ev, S.currentUser.uid, S.currentNick, qrBox);
+    if(qrBox){ if(declined) qrBox.innerHTML = ''; else renderPersonalPaymentQr(ev, S.currentUser.uid, S.currentNick, qrBox); }
   }
 }
 
@@ -135,9 +150,12 @@ async function openAddAttendeeModal(){
 
 export function renderAttendees(){
   const box = document.getElementById('ed-attendees');
-  const list = Object.values(S.currentRegistrationsMap).sort((a,b)=>(a.nick||'').localeCompare(b.nick||'', 'cs', { sensitivity:'base' }));
-  const going = list.filter(r => r.status !== 'maybe').length;
-  const maybe = list.length - going;
+  const byNick = (a,b) => (a.nick||'').localeCompare(b.nick||'', 'cs', { sensitivity:'base' });
+  const all = Object.values(S.currentRegistrationsMap).sort(byNick);
+  const list = [...all.filter(r => r.status !== 'declined'), ...all.filter(r => r.status === 'declined')];   // nepojedou na konci
+  const going = all.filter(isGoing).length;
+  const declined = all.filter(r => r.status === 'declined').length;
+  const maybe = all.length - going - declined;
   const ev = S.events.find(x => x.id === S.currentDetailEventId);
   const cap = ev ? ev.cap : '?';
 
@@ -146,6 +164,7 @@ export function renderAttendees(){
       <div class="row-stat"><span>Obsazeno míst</span><b>${going} / ${cap}</b></div>
       <div class="row-stat"><span>Určitě jedou</span><b>${going}</b></div>
       <div class="row-stat"><span>Možná pojedou</span><b>${maybe}</b></div>
+      ${declined ? `<div class="row-stat"><span>Nepojedou</span><b>${declined}</b></div>` : ''}
     </div>
   `;
 
@@ -157,13 +176,14 @@ export function renderAttendees(){
       let statusHtml;
       if(isSelf){
         statusHtml = `
-          <button type="button" class="status-pill clickable ${r.status !== 'maybe' ? 'going' : ''}" data-self-status="going">Určitě</button>
+          <button type="button" class="status-pill clickable ${isGoing(r) ? 'going' : ''}" data-self-status="going">Určitě</button>
           <button type="button" class="status-pill clickable ${r.status === 'maybe' ? 'maybe' : ''}" data-self-status="maybe">Možná</button>
+          <button type="button" class="status-pill clickable ${r.status === 'declined' ? 'declined' : ''}" data-self-status="declined">Nejedu</button>
         `;
       }else{
-        statusHtml = `<span class="status-pill ${r.status === 'maybe' ? 'maybe' : 'going'}">${r.status === 'maybe' ? 'Možná' : 'Určitě'}</span>`;
+        statusHtml = `<span class="status-pill ${r.status === 'declined' ? 'declined' : (r.status === 'maybe' ? 'maybe' : 'going')}">${r.status === 'declined' ? 'Nejede' : (r.status === 'maybe' ? 'Možná' : 'Určitě')}</span>`;
       }
-      const coinHtml = (ev && ev.fee && hasPerm('akce'))
+      const coinHtml = (ev && ev.fee && hasPerm('akce') && r.status !== 'declined')
         ? `<span class="coin-icon ${r.paid ? 'paid' : 'unpaid'} admin-toggle" data-toggle-paid="${r._docId}" title="${r.paid ? 'Zaplaceno' : 'Nezaplaceno'}">${coinSvg(r.paid)}</span>`
         : '';
       return `

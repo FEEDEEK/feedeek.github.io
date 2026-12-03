@@ -1226,7 +1226,7 @@ async function renderTeamEditor(t, container, onSaved){
   if(t.eventId){
     try{
       const snap = await getDocs(collection(db, 'events', t.eventId, 'registrations'));
-      goingRegs = snap.docs.map(d => d.data()).filter(r => r.status !== 'maybe').sort((a,b)=>(a.ts||'').localeCompare(b.ts||''));
+      goingRegs = snap.docs.map(d => d.data()).filter(r => r.status !== 'maybe' && r.status !== 'declined').sort((a,b)=>(a.ts||'').localeCompare(b.ts||''));
     }catch(err){ console.error(err); }
   }
 
