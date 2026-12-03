@@ -33,3 +33,6 @@ export async function retryAfterTokenRefresh(user, fn){
     throw e;
   }
 }
+
+// Stav přihlášení na akci: 'going' (určitě, i starší záznamy bez stavu), 'maybe' (možná), 'declined' (nezúčastním se)
+export const isGoing = r => !!r && r.status !== 'maybe' && r.status !== 'declined';

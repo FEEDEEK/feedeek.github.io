@@ -638,7 +638,7 @@ function openDirectDrawTournamentForm(){
     msg.textContent = 'Načítám přihlášené...';
     try{
       const snap = await getDocs(collection(db,'events',eventId,'registrations'));
-      const regs = snap.docs.map(d=>d.data()).filter(r => r.status !== 'maybe' && r.nick).sort((a,b)=>(a.nick||'').localeCompare(b.nick||''));
+      const regs = snap.docs.map(d=>d.data()).filter(r => r.status !== 'maybe' && r.status !== 'declined' && r.nick).sort((a,b)=>(a.nick||'').localeCompare(b.nick||''));
       const rows = await Promise.all(regs.map(async r => {
         const saved = await tbLoadSkill(r.nick);
         return { nick: r.nick, skill: saved !== null ? saved : 50, saved: saved !== null };
@@ -780,7 +780,7 @@ function openEditTournamentForm(existing){
       if(msg) msg.textContent = 'Načítám přihlášené na akci...';
       try{
         const snap = await getDocs(collection(db,'events',eventId,'registrations'));
-        const regs = snap.docs.map(d=>d.data()).filter(r => r.status !== 'maybe' && r.nick).sort((x,y)=>(x.nick||'').localeCompare(y.nick||''));
+        const regs = snap.docs.map(d=>d.data()).filter(r => r.status !== 'maybe' && r.status !== 'declined' && r.nick).sort((x,y)=>(x.nick||'').localeCompare(y.nick||''));
         let added = 0;
         for(const r of regs){
           if(S.tbDraw.players.some(p => p.name.toLowerCase() === r.nick.toLowerCase())) continue;
