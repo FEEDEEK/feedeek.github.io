@@ -38,12 +38,7 @@ formAuth.addEventListener('submit', async (e) => {
         if(fe.code === 'functions/permission-denied'){ setAuthMessage('Nesprávné heslo. Zkus to znovu.'); return; }
         if(fe.code === 'functions/resource-exhausted'){ setAuthMessage('Příliš mnoho pokusů. Zkus to prosím za 15 minut.'); return; }
         if(fe.code === 'functions/failed-precondition'){ setAuthMessage('Tenhle účet se přihlašuje přes Google — použij tlačítko Google.'); return; }
-        // funkce zatím není nasazená: záložní (stará) cesta
-        console.warn('loginWithNick nedostupná, zkouším starý způsob', fe);
-        const unameSnap = await getDoc(usernameDocRef(nick));
-        exists = unameSnap.exists();
-        email = exists ? unameSnap.data().email : null;
-        if(exists && !email) throw fe;
+        throw fe;
       }
       if(!exists){
         setAuthMessage(`Přezdívka "${nick}" neexistuje. Zkontroluj ji, nebo klikni na Registrovat.`);
