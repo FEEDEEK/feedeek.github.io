@@ -16,6 +16,27 @@ service cloud.firestore {
         && get(meRef()).data.get('permissions', {}).get(area, false) == true);
     }
 
+    // změna seznamu jen o jedinou hodnotu (přidání nebo odebrání sebe sama): žádný jiný prvek se nesmí změnit
+    function onlyChangesValue(oldList, newList, v) {
+      return newList.toSet().difference(oldList.toSet()).hasOnly([v])
+        && oldList.toSet().difference(newList.toSet()).hasOnly([v]);
+    }
+    // hlasy o jídle: foodVotes = { <jídlo>: { <uid>: [volby] } }; smí se měnit jen vlastní klíč (uid) v jednotlivých jídlech
+    function myVoteOnly(newV, oldV, slot) {
+      return !(slot in newV) || newV[slot].diff(oldV.get(slot, {})).affectedKeys().hasOnly([request.auth.uid]);
+    }
+    function foodVoteChangeOk() {
+      let newV = request.resource.data.get('foodVotes', {});
+      let oldV = resource.data.get('foodVotes', {});
+      return newV.keys().hasOnly(['pivo', 'fri-dinner', 'sat-breakfast', 'sat-lunch', 'sat-dinner', 'sun-breakfast'])
+        && myVoteOnly(newV, oldV, 'pivo')
+        && myVoteOnly(newV, oldV, 'fri-dinner')
+        && myVoteOnly(newV, oldV, 'sat-breakfast')
+        && myVoteOnly(newV, oldV, 'sat-lunch')
+        && myVoteOnly(newV, oldV, 'sat-dinner')
+        && myVoteOnly(newV, oldV, 'sun-breakfast');
+    }
+
     // ---------- akce ----------
     match /events/{eventId} {
       allow read: if true;
@@ -25,7 +46,7 @@ service cloud.firestore {
         && (
           (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['dateVotes'])
             && request.resource.data.dateVotes.diff(resource.data.get('dateVotes', {})).affectedKeys().hasOnly([request.auth.uid]))
-          || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['foodVotes'])
+          || (verified() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['foodVotes']) && foodVoteChangeOk())
           || (hasPerm('jidlo') && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['foodPlan', 'foodSchedule', 'foodVotingSlots']))
         )
       );
@@ -45,7 +66,9 @@ service cloud.firestore {
         allow update: if signedIn() && (
           resource.data.uid == request.auth.uid
           || hasPerm('akce')
-          || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes', 'likeNicks']));
+          || (verified()
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes', 'likeNicks'])
+              && onlyChangesValue(resource.data.get('likes', []), request.resource.data.get('likes', []), request.auth.uid)));
         allow delete: if signedIn() && (resource.data.uid == request.auth.uid || hasPerm('akce'));
       }
 
@@ -86,8 +109,11 @@ service cloud.firestore {
       allow delete: if hasPerm('uzivatele');
     }
 
+    // přihlášení podle přezdívky čte jeden konkrétní dokument (get); výpis celé kolekce (list) smí jen správa uživatelů,
+    // jinak by si kdokoli stáhl všechny přezdívky s e-maily
     match /usernames/{nick} {
-      allow read: if true;
+      allow get: if true;
+      allow list: if hasPerm('uzivatele');
       allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
       allow update, delete: if signedIn() && (resource.data.uid == request.auth.uid || hasPerm('uzivatele'));
     }
@@ -103,9 +129,11 @@ service cloud.firestore {
       allow read: if true;
       // běžný přihlášený uživatel smí měnit JEN seznam přihlášených (fáze "Přihlášky otevřeny");
       // cokoli jiného (týmy, formát, kola, skóre...) jen správce Turnaje
+      // (a to jen přidáním / odebráním vlastní přezdívky)
       allow update: if hasPerm('turnaj') || (
-        signedIn()
+        verified() && haveMe()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['signups'])
+        && onlyChangesValue(resource.data.get('signups', []), request.resource.data.get('signups', []), get(meRef()).data.nick)
       );
       allow create, delete: if hasPerm('turnaj');
     }
