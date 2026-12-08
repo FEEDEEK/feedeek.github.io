@@ -4,29 +4,44 @@ service firebase.storage {
 
     function signedIn() { return request.auth != null; }
     function verified() { return signedIn() && request.auth.token.email_verified == true; }
+    function isImage(maxBytes) {
+      return request.resource.size < maxBytes && request.resource.contentType.matches('image/.*');
+    }
 
-    // avatary uživatelů - každý smí nahrát jen svůj vlastní (soubor pojmenovaný podle jeho UID)
+    // admin = hlavní admin, nebo admin s oprávněním "akce" (čte se z databáze Firestore přes křížová pravidla)
+    function myUserPath() { return /databases/(default)/documents/users/$(request.auth.uid); }
+    function isEventAdmin() {
+      return signedIn() && firestore.exists(myUserPath()) && (
+        firestore.get(myUserPath()).data.get('isSuperAdmin', false) == true
+        || (firestore.get(myUserPath()).data.get('isAdmin', false) == true
+            && firestore.get(myUserPath()).data.get('permissions', {}).get('akce', false) == true));
+    }
+
+    // avatary uživatelů - každý smí nahrát jen svůj vlastní (soubor pojmenovaný podle jeho UID), jen obrázek do 5 MB
     match /avatars/{uid} {
       allow read: if true;
-      allow write: if signedIn() && request.auth.uid == uid;
+      allow write: if signedIn() && request.auth.uid == uid && isImage(5 * 1024 * 1024);
+      allow delete: if signedIn() && request.auth.uid == uid;
     }
 
-    // vlastní emotikon - stejně jako avatar, jen jiná cesta a volný název souboru
+    // vlastní emotikon - jen nové soubory (cizí nejde přepsat), jen obrázek do 1 MB
     match /custom-emoji/{fileName} {
       allow read: if true;
-      allow write: if verified();
+      allow create: if verified() && isImage(1024 * 1024);
     }
 
-    // fotky/videa z akcí
+    // fotky/videa z akcí - jen nové soubory (cizí nejde přepsat), obrázek nebo video do 15 MB
     match /event-photos/{eventId}/{fileName} {
       allow read: if true;
-      allow write: if verified();
+      allow create: if verified()
+        && request.resource.size < 15 * 1024 * 1024
+        && (request.resource.contentType.matches('image/.*') || request.resource.contentType.matches('video/.*'));
     }
 
-    // QR kód pro platbu (nahraný adminem u akce)
+    // QR kód pro platbu - nahrávat smí jen admin akcí (jinak by šlo podvrhnout platební QR), jen obrázek do 5 MB
     match /qr-codes/{fileName} {
       allow read: if true;
-      allow write: if verified();
+      allow create: if isEventAdmin() && isImage(5 * 1024 * 1024);
     }
 
     // vše ostatní zůstává zakázané
