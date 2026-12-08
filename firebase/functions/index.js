@@ -256,7 +256,11 @@ exports.loginWithNick = onCall({ region: REGION }, async (req) => {
   // mnoha souběžnými požadavky): max. 8 pokusů za 15 min z jedné IP adresy na přezdívku a max. 40 na přezdívku celkem
   // (díky druhému limitu nestačí cizímu člověku 8 špatných hesel, aby majitele zablokoval)
   const WINDOW = 15 * 60 * 1000;
-  const ip = String((req.rawRequest && (req.rawRequest.headers['x-forwarded-for'] || req.rawRequest.ip)) || 'x').split(',')[0].trim().replace(/[^0-9a-fA-F:.]/g, '');
+  // IP adresa: první hodnoty v X-Forwarded-For si klient může poslat sám, poslední přidává Google (spolehlivá)
+  const xff = String((req.rawRequest && req.rawRequest.headers['x-forwarded-for']) || '');
+  const xffParts = xff.split(',').map(x => x.trim()).filter(Boolean);
+  const ip = (xffParts[xffParts.length - 1] || (req.rawRequest && req.rawRequest.ip) || 'x').replace(/[^0-9a-fA-F:.]/g, '');
+  console.log('loginWithNick XFF', JSON.stringify({ xff, rawIp: req.rawRequest && req.rawRequest.ip, used: ip }));   // dočasně: kontrola tvaru hlavičky
   const nickRef = db.doc(`loginThrottle/${nick}`);
   const ipRef = db.doc(`loginThrottle/${nick}__${ip}`);
   const allowed = await db.runTransaction(async (tx) => {
