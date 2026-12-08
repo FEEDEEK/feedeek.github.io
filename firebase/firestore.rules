@@ -37,6 +37,19 @@ service cloud.firestore {
         && myVoteOnly(newV, oldV, 'sun-breakfast');
     }
 
+    function myNick() { return get(meRef()).data.get('nick', ''); }
+    // uzávěrka změn akce (pole changeDeadline = "RRRR-MM-DD", platí do konce toho dne českého času)
+    function beforeDeadline(eventId) {
+      let d = get(/databases/$(database)/documents/events/$(eventId)).data.get('changeDeadline', '');
+      return d == '' || request.time < timestamp.value(d + 'T23:00:00Z');
+    }
+    // komentář/návrh/fotka: autor musí být ten, kdo píše, i se svou přezdívkou
+    function ownNewPost() {
+      return verified() && haveMe()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.get('author', '') == myNick();
+    }
+
     // ---------- akce ----------
     match /events/{eventId} {
       allow read: if true;
@@ -53,59 +66,85 @@ service cloud.firestore {
 
       match /registrations/{regId} {
         allow read: if true;
-        allow create: if verified() && (regId == request.auth.uid || hasPerm('akce'));
-        allow update: if signedIn() && (
-          (regId == request.auth.uid && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['paid']))
-          || hasPerm('akce'));
-        allow delete: if signedIn() && (regId == request.auth.uid || hasPerm('akce'));
+        // běžný člen: jen sám sebe, pod svou přezdívkou, bez "zaplaceno"
+        allow create: if hasPerm('akce') || (
+          verified() && haveMe()
+          && regId == request.auth.uid
+          && request.resource.data.get('uid', '') == request.auth.uid
+          && request.resource.data.get('nick', '') == myNick()
+          && !request.resource.data.keys().hasAny(['paid', 'manual'])
+          && request.resource.data.get('status', 'going') in ['going', 'maybe', 'declined']);
+        // běžný člen smí měnit jen stav a jídlo; jídlo jen do uzávěrky
+        allow update: if hasPerm('akce') || (
+          signedIn() && regId == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'food'])
+          && request.resource.data.get('status', 'going') in ['going', 'maybe', 'declined']
+          && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['food']) || beforeDeadline(eventId)));
+        // odhlásit se jde jen do uzávěrky
+        allow delete: if hasPerm('akce') || (signedIn() && regId == request.auth.uid && beforeDeadline(eventId));
       }
 
       match /suggestions/{id} {
         allow read: if true;
-        allow create: if verified() && request.resource.data.uid == request.auth.uid;
-        allow update: if signedIn() && (
-          resource.data.uid == request.auth.uid
-          || hasPerm('akce')
-          || (verified()
+        allow create: if ownNewPost();
+        allow update: if hasPerm('akce') || (signedIn() && (
+          (resource.data.uid == request.auth.uid
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text', 'image']))
+          || (verified() && haveMe()
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes', 'likeNicks'])
-              && onlyChangesValue(resource.data.get('likes', []), request.resource.data.get('likes', []), request.auth.uid)));
+              && onlyChangesValue(resource.data.get('likes', []), request.resource.data.get('likes', []), request.auth.uid)
+              && onlyChangesValue(resource.data.get('likeNicks', []), request.resource.data.get('likeNicks', []), myNick()))));
         allow delete: if signedIn() && (resource.data.uid == request.auth.uid || hasPerm('akce'));
       }
 
       match /comments/{id} {
         allow read: if true;
-        allow create: if verified() && request.resource.data.uid == request.auth.uid;
-        allow update, delete: if signedIn() && (resource.data.uid == request.auth.uid || hasPerm('akce'));
+        allow create: if ownNewPost();
+        allow update: if signedIn() && (hasPerm('akce')
+          || (resource.data.uid == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text'])));
+        allow delete: if signedIn() && (resource.data.uid == request.auth.uid || hasPerm('akce'));
       }
 
       match /scheduleComments/{id} {
         allow read: if true;
-        allow create: if verified() && request.resource.data.uid == request.auth.uid;
-        allow update, delete: if signedIn() && (resource.data.uid == request.auth.uid || hasPerm('akce') || hasPerm('turnaj'));
+        allow create: if ownNewPost();
+        allow update: if signedIn() && (hasPerm('akce') || hasPerm('turnaj')
+          || (resource.data.uid == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text'])));
+        allow delete: if signedIn() && (resource.data.uid == request.auth.uid || hasPerm('akce') || hasPerm('turnaj'));
       }
 
       match /foodComments/{id} {
         allow read: if true;
-        allow create: if verified() && request.resource.data.uid == request.auth.uid;
-        allow update, delete: if signedIn() && (resource.data.uid == request.auth.uid || hasPerm('jidlo') || hasPerm('akce'));
+        allow create: if ownNewPost();
+        allow update: if signedIn() && (hasPerm('jidlo') || hasPerm('akce')
+          || (resource.data.uid == request.auth.uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text'])));
+        allow delete: if signedIn() && (resource.data.uid == request.auth.uid || hasPerm('jidlo') || hasPerm('akce'));
       }
 
       match /photos/{id} {
         allow read: if true;
-        allow create: if verified() && request.resource.data.uid == request.auth.uid;
-        allow update, delete: if signedIn() && (resource.data.uid == request.auth.uid || hasPerm('akce'));
+        allow create: if ownNewPost();
+        allow update: if hasPerm('akce');
+        allow delete: if signedIn() && (resource.data.uid == request.auth.uid || hasPerm('akce'));
       }
     }
 
     // ---------- uživatelé ----------
     match /users/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isAdminUser());
+      // přezdívka v profilu musí patřit tomuto účtu (záznam usernames/<přezdívka malými> s jeho UID)
+      // e-mail v profilu musí být ten z přihlašovacího účtu (jinak by šlo přesměrovat upozornění na cizí adresu)
       allow create: if signedIn() && request.auth.uid == uid
-        && !request.resource.data.keys().hasAny(['isAdmin', 'isSuperAdmin', 'permissions']);
-      allow update: if signedIn() && (
-        (request.auth.uid == uid
-          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isAdmin', 'isSuperAdmin', 'permissions']))
-        || hasPerm('uzivatele'));
+        && !request.resource.data.keys().hasAny(['isAdmin', 'isSuperAdmin', 'permissions', 'verifyMailAt', 'resetMailAt'])
+        && get(/databases/$(database)/documents/usernames/$(request.resource.data.nick.lower())).data.uid == request.auth.uid
+        && request.resource.data.get('email', '') == request.auth.token.get('email', '');
+      allow update: if hasPerm('uzivatele') || (
+        signedIn() && request.auth.uid == uid
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isAdmin', 'isSuperAdmin', 'permissions', 'verifyMailAt', 'resetMailAt'])
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['nick'])
+            || get(/databases/$(database)/documents/usernames/$(request.resource.data.nick.lower())).data.uid == request.auth.uid)
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['email'])
+            || request.resource.data.email == request.auth.token.get('email', '')));
       allow delete: if hasPerm('uzivatele');
     }
 
@@ -114,8 +153,10 @@ service cloud.firestore {
     match /usernames/{nick} {
       allow get: if true;
       allow list: if hasPerm('uzivatele');
-      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
-      allow update, delete: if signedIn() && (resource.data.uid == request.auth.uid || hasPerm('uzivatele'));
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid']);
+      allow update: if hasPerm('uzivatele');
+      allow delete: if signedIn() && (resource.data.uid == request.auth.uid || hasPerm('uzivatele'));
     }
 
     // ---------- kontakty ----------
@@ -163,6 +204,7 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // (pozn.: každý admin s nějakým oprávněním tu může poslat e-mail komukoli — admini jsou důvěryhodní)
     match /mail/{id} {
       allow create: if hasPerm('akce') || hasPerm('turnaj') || hasPerm('jidlo') || hasPerm('uzivatele');
       allow read: if isAdminUser();

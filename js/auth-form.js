@@ -2,7 +2,7 @@
 import { doc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { db, auth, functionsApi } from "./firebase.js";
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-functions.js";
-import { signInWithEmailAndPassword, createUserWithEmailAndPassword, signInWithPopup, GoogleAuthProvider, signOut, sendPasswordResetEmail } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { signInWithEmailAndPassword, createUserWithEmailAndPassword, signInWithPopup, GoogleAuthProvider, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { S } from "./state.js";
 import { closeContactForm } from "./contacts.js";
 import { closeEventForm } from "./event-form.js";
@@ -28,11 +28,26 @@ formAuth.addEventListener('submit', async (e) => {
   try{
     if(authStep === 1){
       // krok 1 = pouze PŘIHLÁŠENÍ; registrace má vlastní tlačítko
-      const unameSnap = await getDoc(usernameDocRef(nick));
-      if(!unameSnap.exists()){
+      // Přezdívku a heslo ověří server a teprve pak vrátí e-mail účtu (e-maily nejsou veřejně v databázi).
+      let email = null, exists = true;
+      try{
+        const r = await httpsCallable(functionsApi, 'loginWithNick')({ nick, password });
+        exists = r.data.exists !== false;
+        email = r.data.email || null;
+      }catch(fe){
+        if(fe.code === 'functions/permission-denied'){ setAuthMessage('Nesprávné heslo. Zkus to znovu.'); return; }
+        if(fe.code === 'functions/resource-exhausted'){ setAuthMessage('Příliš mnoho pokusů. Zkus to prosím za 15 minut.'); return; }
+        if(fe.code === 'functions/failed-precondition'){ setAuthMessage('Tenhle účet se přihlašuje přes Google — použij tlačítko Google.'); return; }
+        // funkce zatím není nasazená: záložní (stará) cesta
+        console.warn('loginWithNick nedostupná, zkouším starý způsob', fe);
+        const unameSnap = await getDoc(usernameDocRef(nick));
+        exists = unameSnap.exists();
+        email = exists ? unameSnap.data().email : null;
+        if(exists && !email) throw fe;
+      }
+      if(!exists){
         setAuthMessage(`Přezdívka "${nick}" neexistuje. Zkontroluj ji, nebo klikni na Registrovat.`);
       }else{
-        const { email } = unameSnap.data();
         await signInWithEmailAndPassword(auth, email, password);
       }
     }else{
@@ -42,7 +57,7 @@ formAuth.addEventListener('submit', async (e) => {
       S.suppressAuthStateHandling = true;
       const cred = await createUserWithEmailAndPassword(auth, email, password);
       try{ await appApi.sendVerifyMail(cred.user); }catch(e){ console.error('Ověřovací e-mail:', e); }
-      await setDoc(usernameDocRef(pendingNickForRegistration), { uid: cred.user.uid, email });
+      await setDoc(usernameDocRef(pendingNickForRegistration), { uid: cred.user.uid });
       await setDoc(doc(db, 'users', cred.user.uid), { nick: pendingNickForRegistration, email, phone, createdAt: new Date().toISOString(), lastLogin: new Date().toISOString() });
       S.currentUser = cred.user;
       S.currentNick = pendingNickForRegistration;
@@ -129,7 +144,7 @@ document.getElementById('btn-google-nick-submit').addEventListener('click', asyn
   try{
     const existing = await getDoc(usernameDocRef(nick));
     if(existing.exists()){ alert('Tahle přezdívka je už obsazená, zkus jinou.'); btn.disabled = false; return; }
-    await setDoc(usernameDocRef(nick), { uid: S.currentUser.uid, email: S.currentUser.email });
+    await setDoc(usernameDocRef(nick), { uid: S.currentUser.uid });
     await setDoc(doc(db, 'users', S.currentUser.uid), { nick, email: S.currentUser.email, phone, createdAt: new Date().toISOString(), lastLogin: new Date().toISOString() });
     S.currentNick = nick;
     appApi.updateAuthUI();
@@ -151,13 +166,7 @@ document.getElementById('auth-forgot-btn').addEventListener('click', async () =>
   const btn = document.getElementById('auth-forgot-btn');
   btn.disabled = true;
   try{
-    try{ await httpsCallable(functionsApi, 'requestPasswordReset')({ nick }); }
-    catch(e){
-      // funkce není nasazená / nedostupná: záložní cesta přes výchozí e-mail Firebase
-      console.warn('Obnova hesla přes funkci selhala, zkouším výchozí:', e);
-      const snap = await getDoc(usernameDocRef(nick));
-      if(snap.exists() && snap.data().email) await sendPasswordResetEmail(auth, snap.data().email);
-    }
+    await httpsCallable(functionsApi, 'requestPasswordReset')({ nick });
     setAuthMessage('Pokud takový účet existuje, poslali jsme na jeho registrační e-mail odkaz pro nastavení nového hesla. Zkontroluj i spam a hromadnou poštu.');
   }catch(err){
     console.error(err);

@@ -5,7 +5,7 @@ service firebase.storage {
     function signedIn() { return request.auth != null; }
     function verified() { return signedIn() && request.auth.token.email_verified == true; }
     function isImage(maxBytes) {
-      return request.resource.size < maxBytes && request.resource.contentType.matches('image/.*');
+      return request.resource.size < maxBytes && request.resource.contentType.matches('image/(png|jpe?g|gif|webp)');
     }
 
     // admin = hlavní admin, nebo admin s oprávněním "akce" (čte se z databáze Firestore přes křížová pravidla)
@@ -35,7 +35,7 @@ service firebase.storage {
       allow read: if true;
       allow create: if verified()
         && request.resource.size < 15 * 1024 * 1024
-        && (request.resource.contentType.matches('image/.*') || request.resource.contentType.matches('video/.*'));
+        && (request.resource.contentType.matches('image/(png|jpe?g|gif|webp)') || request.resource.contentType.matches('video/.*'));
     }
 
     // QR kód pro platbu - nahrávat smí jen admin akcí (jinak by šlo podvrhnout platební QR), jen obrázek do 5 MB

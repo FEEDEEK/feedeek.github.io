@@ -31,7 +31,7 @@ document.getElementById('form-change-nick').addEventListener('submit', async (e)
   try{
     const existing = await getDoc(appApi.usernameDocRef(newNick));
     if(existing.exists()){ msg.textContent = 'Tahle přezdívka je už obsazená.'; return; }
-    await setDoc(appApi.usernameDocRef(newNick), { uid: S.currentUser.uid, email: S.currentUser.email });
+    await setDoc(appApi.usernameDocRef(newNick), { uid: S.currentUser.uid });
     await deleteDoc(appApi.usernameDocRef(S.currentNick));
     await updateDoc(doc(db,'users',S.currentUser.uid), { nick: newNick });
     S.currentNick = newNick;

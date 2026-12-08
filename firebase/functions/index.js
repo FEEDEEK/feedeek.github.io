@@ -25,10 +25,22 @@ async function notify(event, partLabel) {
   const uids = regs.docs.map(d => d.id).filter(uid => uid !== c.uid);
   if (!uids.length) return;
 
-  const userSnaps = await Promise.all(uids.map(uid => db.doc(`users/${uid}`).get()));
-  const recipients = userSnaps
-    .filter(s => s.exists && s.data().email)
-    .map(s => ({ email: s.data().email, nick: s.data().nick || '' }));
+  // pojistka proti zahlcení: stejnému člověku k jedné akci nejvýš jeden e-mail za minutu
+  const now = Date.now();
+  const thRefs = uids.map(uid => db.doc(`notifyThrottle/${eventId}_${uid}`));
+  const thSnaps = await db.getAll(...thRefs);
+  const freshUids = uids.filter((uid, i) => !(thSnaps[i].exists && now - Number(thSnaps[i].data().at || 0) < 60 * 1000));
+  if (!freshUids.length) return;
+
+  // e-mail se bere z přihlašovacího účtu (Auth), ne z profilu, který si uživatel může sám upravit
+  const userSnaps = await Promise.all(freshUids.map(uid => db.doc(`users/${uid}`).get()));
+  const recipients = [];
+  for (let i = 0; i < freshUids.length; i++) {
+    let email = '';
+    try { email = (await admin.auth().getUser(freshUids[i])).email || ''; } catch (e) { /* účet neexistuje */ }
+    if (!email) continue;
+    recipients.push({ uid: freshUids[i], email, nick: userSnaps[i].exists ? (userSnaps[i].data().nick || '') : '' });
+  }
   if (!recipients.length) return;
 
   const title = (ev.number ? ev.number + ' — ' : '') + (ev.name || 'akce');
@@ -49,6 +61,7 @@ async function notify(event, partLabel) {
       `na webu FEEDEEK LAN přistál nový komentář od <b>${esc(author)}</b> k akci <b>${esc(title)}</b> v části <b>${esc(partLabel)}</b>:<br><br>` +
       `<blockquote style="margin:0;padding:8px 14px;border-left:3px solid #c9a24b;background:#f6f3ea;">${esc(c.text).replace(/\n/g, '<br>')}</blockquote><br>` +
       `<a href="${link}">Odpovědět na webu</a><br><br>Feedu zdar</div>`;
+    batch.set(db.doc(`notifyThrottle/${eventId}_${r.uid}`), { at: now });
     batch.set(db.collection('mail').doc(), {
       to: [r.email],
       message: { subject: `Nový komentář k akci: ${title} (${partLabel})`, text, html },
@@ -224,3 +237,53 @@ exports.notifyNewUser = onDocumentCreated(
     });
   }
 );
+
+
+
+// ---------- Přihlášení přezdívkou ----------
+// Prohlížeč pošle přezdívku a heslo. Server najde účet, ověří heslo u Firebase Auth a teprve potom vrátí
+// e-mail účtu (ten prohlížeč potřebuje k samotnému přihlášení). Bez správného hesla se e-mail nikdo nedozví.
+const WEB_API_KEY = 'AIzaSyA3iXxS2Ffr1-DDyGHVFW4O2a5dKkOX6Q0'; // veřejný klíč webu (stejný jako v js/firebase.js)
+exports.loginWithNick = onCall({ region: REGION }, async (req) => {
+  const nick = req.data && typeof req.data.nick === 'string' ? req.data.nick.trim().toLowerCase() : '';
+  const password = req.data && typeof req.data.password === 'string' ? req.data.password : '';
+  if (!nick || nick.length > 60 || nick.includes('/') || !password || password.length > 200) {
+    throw new HttpsError('invalid-argument', 'Zadej přezdívku a heslo.');
+  }
+  const db = admin.firestore();
+
+  // pojistka proti zkoušení hesel: max. 8 chybných pokusů na přezdívku za 15 minut
+  const thRef = db.doc(`loginThrottle/${nick}`);
+  const th = await thRef.get();
+  const now = Date.now();
+  const recent = th.exists && now - Number(th.data().since || 0) < 15 * 60 * 1000;
+  const fails = recent ? Number(th.data().fails || 0) : 0;
+  if (fails >= 8) throw new HttpsError('resource-exhausted', 'Příliš mnoho pokusů.');
+
+  const u = await db.doc(`usernames/${nick}`).get();
+  if (!u.exists || !u.data().uid) return { exists: false };
+  let user;
+  try { user = await admin.auth().getUser(u.data().uid); } catch (e) { return { exists: false }; }
+  if (!user.email) throw new HttpsError('failed-precondition', 'Účet nemá e-mail.');
+  if (!user.providerData.some(p => p.providerId === 'password')) {
+    throw new HttpsError('failed-precondition', 'Účet se přihlašuje přes Google.');
+  }
+
+  const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${WEB_API_KEY}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Referer': SITE_URL },
+    body: JSON.stringify({ email: user.email, password, returnSecureToken: false })
+  });
+  if (!res.ok) {
+    const msg = ((await res.json().catch(() => ({}))).error || {}).message || '';
+    if (/TOO_MANY_ATTEMPTS/.test(msg)) throw new HttpsError('resource-exhausted', 'Příliš mnoho pokusů.');
+    if (/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|EMAIL_NOT_FOUND/.test(msg)) {
+      await thRef.set({ fails: fails + 1, since: recent ? th.data().since : now });
+      throw new HttpsError('permission-denied', 'Nesprávné heslo.');
+    }
+    console.error('loginWithNick: neočekávaná odpověď', res.status, msg);
+    throw new HttpsError('internal', 'Přihlášení se nepovedlo.');
+  }
+  if (th.exists) await thRef.delete();
+  return { exists: true, email: user.email };
+});
