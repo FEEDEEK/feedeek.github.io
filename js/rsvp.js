@@ -175,10 +175,13 @@ export function renderAttendees(){
       const isSelf = S.currentUser && r._docId === S.currentUser.uid;
       let statusHtml;
       if(isSelf){
+        const lockOut = isGoing(r) && ev && appApi.isPastDeadline(ev);          // po uzávěrce se z "jedu" nejde odhlásit
+        const lockIn = !isGoing(r) && ev && going >= (ev.cap || Infinity);      // plná akce
+        const dis = (on) => on ? ' disabled style="opacity:.4; cursor:not-allowed;"' : '';
         statusHtml = `
-          <button type="button" class="status-pill clickable ${isGoing(r) ? 'going' : ''}" data-self-status="going">Určitě</button>
-          <button type="button" class="status-pill clickable ${r.status === 'maybe' ? 'maybe' : ''}" data-self-status="maybe">Možná</button>
-          <button type="button" class="status-pill clickable ${r.status === 'declined' ? 'declined' : ''}" data-self-status="declined">Nejedu</button>
+          <button type="button" class="status-pill clickable ${isGoing(r) ? 'going' : ''}" data-self-status="going"${dis(lockIn)}>Určitě</button>
+          <button type="button" class="status-pill clickable ${r.status === 'maybe' ? 'maybe' : ''}" data-self-status="maybe"${dis(lockOut)}>Možná</button>
+          <button type="button" class="status-pill clickable ${r.status === 'declined' ? 'declined' : ''}" data-self-status="declined"${dis(lockOut)}>Nejedu</button>
         `;
       }else{
         statusHtml = `<span class="status-pill ${r.status === 'declined' ? 'declined' : (r.status === 'maybe' ? 'maybe' : 'going')}">${r.status === 'declined' ? 'Nejede' : (r.status === 'maybe' ? 'Možná' : 'Určitě')}</span>`;

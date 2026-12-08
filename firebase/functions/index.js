@@ -1,7 +1,7 @@
 // FEEDEEK – upozornění e-mailem na nový komentář k akci (Přehled, Rozvrh, Jídlo).
 // Po vytvoření komentáře pošle e-mail všem přihlášeným na akci (kromě autora komentáře).
 // Funkce e-maily jen zapíše do kolekce "mail", odesílá je rozšíření "Trigger Email from Firestore".
-const { onDocumentCreated } = require('firebase-functions/v2/firestore');
+const { onDocumentCreated, onDocumentWritten } = require('firebase-functions/v2/firestore');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const admin = require('firebase-admin');
 admin.initializeApp();
@@ -252,13 +252,25 @@ exports.loginWithNick = onCall({ region: REGION }, async (req) => {
   }
   const db = admin.firestore();
 
-  // pojistka proti zkoušení hesel: max. 8 chybných pokusů na přezdívku za 15 minut
-  const thRef = db.doc(`loginThrottle/${nick}`);
-  const th = await thRef.get();
-  const now = Date.now();
-  const recent = th.exists && now - Number(th.data().since || 0) < 15 * 60 * 1000;
-  const fails = recent ? Number(th.data().fails || 0) : 0;
-  if (fails >= 8) throw new HttpsError('resource-exhausted', 'Příliš mnoho pokusů.');
+  // pojistka proti zkoušení hesel (pokus se započítá PŘED ověřením hesla, v transakci, takže ji nejde obejít
+  // mnoha souběžnými požadavky): max. 8 pokusů za 15 min z jedné IP adresy na přezdívku a max. 40 na přezdívku celkem
+  // (díky druhému limitu nestačí cizímu člověku 8 špatných hesel, aby majitele zablokoval)
+  const WINDOW = 15 * 60 * 1000;
+  const ip = String((req.rawRequest && (req.rawRequest.headers['x-forwarded-for'] || req.rawRequest.ip)) || 'x').split(',')[0].trim().replace(/[^0-9a-fA-F:.]/g, '');
+  const nickRef = db.doc(`loginThrottle/${nick}`);
+  const ipRef = db.doc(`loginThrottle/${nick}__${ip}`);
+  const allowed = await db.runTransaction(async (tx) => {
+    const [a, b] = await Promise.all([tx.get(nickRef), tx.get(ipRef)]);
+    const now = Date.now();
+    const cnt = (d) => (d.exists && now - Number(d.data().since || 0) < WINDOW) ? Number(d.data().n || 0) : 0;
+    const since = (d) => (d.exists && now - Number(d.data().since || 0) < WINDOW) ? d.data().since : now;
+    const nA = cnt(a), nB = cnt(b);
+    if (nA >= 40 || nB >= 8) return false;
+    tx.set(nickRef, { n: nA + 1, since: since(a) });
+    tx.set(ipRef, { n: nB + 1, since: since(b) });
+    return true;
+  });
+  if (!allowed) throw new HttpsError('resource-exhausted', 'Příliš mnoho pokusů.');
 
   const u = await db.doc(`usernames/${nick}`).get();
   if (!u.exists || !u.data().uid) return { exists: false };
@@ -278,12 +290,30 @@ exports.loginWithNick = onCall({ region: REGION }, async (req) => {
     const msg = ((await res.json().catch(() => ({}))).error || {}).message || '';
     if (/TOO_MANY_ATTEMPTS/.test(msg)) throw new HttpsError('resource-exhausted', 'Příliš mnoho pokusů.');
     if (/INVALID_LOGIN_CREDENTIALS|INVALID_PASSWORD|EMAIL_NOT_FOUND/.test(msg)) {
-      await thRef.set({ fails: fails + 1, since: recent ? th.data().since : now });
       throw new HttpsError('permission-denied', 'Nesprávné heslo.');
     }
     console.error('loginWithNick: neočekávaná odpověď', res.status, msg);
     throw new HttpsError('internal', 'Přihlášení se nepovedlo.');
   }
-  if (th.exists) await thRef.delete();
+  // úspěšné přihlášení: počítadla vynulovat
+  await Promise.all([nickRef.delete(), ipRef.delete()]);
   return { exists: true, email: user.email };
 });
+
+
+
+// ---------- Počet obsazených míst na akci ----------
+// Při každé změně přihlášek přepočítá, kolik lidí určitě jede, a uloží to do akce (goingCount).
+// Pravidla podle toho nepustí přihlášení na plnou akci ani přímým zápisem mimo web.
+async function recountGoing(eventId) {
+  const db = admin.firestore();
+  const regs = await db.collection(`events/${eventId}/registrations`).get();
+  const going = regs.docs.filter(d => !['maybe', 'declined'].includes(d.data().status)).length;
+  const evRef = db.doc(`events/${eventId}`);
+  const ev = await evRef.get();
+  if (ev.exists && ev.data().goingCount !== going) await evRef.update({ goingCount: going });
+}
+exports.countRegistrations = onDocumentWritten(
+  { document: 'events/{eventId}/registrations/{regId}', region: REGION },
+  (event) => recountGoing(event.params.eventId)
+);
