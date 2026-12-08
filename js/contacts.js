@@ -21,7 +21,7 @@ export function renderContacts(){
   if(contacts.length === 0){ grid.innerHTML = '<div class="empty">Zatím žádné kontakty.</div>'; return; }
   grid.innerHTML = contacts.map(c => `
     <div class="contact-card">
-      <div class="contact-avatar" style="${c.photo ? `background-image:url('${c.photo.replace(/'/g,"")}')` : ''}">${c.photo ? '' : (c.emoji || '👤')}</div>
+      <div class="contact-avatar" style="${c.photo ? `background-image:url('${escapeHtml(c.photo.replace(/['"()\\]/g,''))}')` : ''}">${c.photo ? '' : (c.emoji || '👤')}</div>
       <h3>${escapeHtml(c.name)}</h3>
       ${c.role ? `<div class="role">${escapeHtml(c.role)}</div>` : ''}
       ${c.contact ? `<div class="info">${escapeHtml(c.contact)}</div>` : ''}

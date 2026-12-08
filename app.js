@@ -3,7 +3,7 @@ import { onAuthStateChanged, signOut, sendEmailVerification } from "https://www.
 
 import { httpsCallable } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-functions.js";
 
-import { db, auth, storage, functionsApi } from "./js/firebase.js";
+import { db, auth, functionsApi } from "./js/firebase.js";
 import { escapeHtml, todayIso } from "./js/util.js";
 
 import { S, hasPerm } from "./js/state.js";
@@ -407,7 +407,6 @@ onAuthStateChanged(auth, async (user) => {
         if(userDoc.data().email !== user.email){
           try{
             await updateDoc(doc(db,'users',user.uid), { email: user.email });
-            await updateDoc(usernameDocRef(S.currentNick), { email: user.email });
           }catch(e){ /* tichý fail, není kritické */ }
           if(myGen !== authStateGeneration) return;
         }
