@@ -260,7 +260,6 @@ exports.loginWithNick = onCall({ region: REGION }, async (req) => {
   const xff = String((req.rawRequest && req.rawRequest.headers['x-forwarded-for']) || '');
   const xffParts = xff.split(',').map(x => x.trim()).filter(Boolean);
   const ip = (xffParts[xffParts.length - 1] || (req.rawRequest && req.rawRequest.ip) || 'x').replace(/[^0-9a-fA-F:.]/g, '');
-  console.log('loginWithNick XFF', JSON.stringify({ xff, rawIp: req.rawRequest && req.rawRequest.ip, used: ip }));   // dočasně: kontrola tvaru hlavičky
   const nickRef = db.doc(`loginThrottle/${nick}`);
   const ipRef = db.doc(`loginThrottle/${nick}__${ip}`);
   const allowed = await db.runTransaction(async (tx) => {
